@@ -56,12 +56,24 @@ async function getAccountantData(month: string) {
 
   const payments = paymentsData?.reduce((s, p) => s + Number(p.amount ?? 0), 0) ?? 0
 
-  // ── AR Balance (current total across all customers) ───────────────────────
-  const { data: customers } = await supabase
-    .from('customers')
-    .select('balance')
-
-  const arBalance = customers?.reduce((s, c) => s + Number(c.balance ?? 0), 0) ?? 0
+  // Only approved month-end closes belong in the accountant report.
+  const closeDate = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0))
+    .toISOString().slice(0, 10)
+  const { data: close, error: closeError } = await supabase
+    .from('accountant_ar_month_closes')
+    .select('net_ar')
+    .eq('closing_date', closeDate)
+    .maybeSingle()
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Brisbane', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const asOf = closeDate < today ? closeDate : today
+  const provisional = close?.net_ar == null && !closeError && startOfMonth <= today
+  let arBalance = close?.net_ar == null ? null : Number(close.net_ar)
+  let unavailable = Boolean(closeError)
+  if (provisional) {
+    const result = await supabase.rpc('accountant_provisional_ar', { p_as_of: asOf })
+    unavailable = Boolean(result.error) || result.data == null || !Number.isFinite(Number(result.data))
+    if (!unavailable) arBalance = Number(result.data)
+  }
 
   // ── Ingredient Purchases ──────────────────────────────────────────────────
   const { data: receipts } = await supabase
@@ -107,6 +119,10 @@ async function getAccountantData(month: string) {
     credits,
     payments,
     arBalance,
+    closeDate: provisional ? asOf : closeDate,
+    provisional,
+    monthToDate: provisional && asOf < closeDate,
+    closeUnavailable: unavailable,
     ingredientCost,
     stockValue,
     stockDate,

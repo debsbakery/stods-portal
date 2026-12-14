@@ -12,7 +12,11 @@ interface Props {
     invoiced: number
     credits: number
     payments: number
-    arBalance: number
+    arBalance: number | null
+    provisional: boolean
+    monthToDate: boolean
+    closeDate: string
+    closeUnavailable: boolean
     ingredientCost: number
     stockValue: number
     stockDate: string | null
@@ -115,11 +119,14 @@ export default function AccountantSummaryView({ data }: Props) {
             </span>
           </div>
           <div className="flex justify-between items-center pt-3 border-t border-gray-200">
-            <span className="font-semibold text-gray-800">Current AR Balance</span>
+            <span className="font-semibold text-gray-800">{data.monthToDate ? 'Month-to-date AR at' : 'Closing AR at'} {new Date(data.closeDate + 'T00:00:00Z').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}</span>
             <span className="text-xl font-bold text-blue-700">
-              ${data.arBalance.toFixed(2)}
+              {data.closeUnavailable ? 'Close unavailable' : data.arBalance === null ? 'No activity period yet' : data.arBalance.toLocaleString('en-AU', { style: 'currency', currency: 'AUD' })}
             </span>
           </div>
+          {data.provisional && !data.closeUnavailable && (
+            <p className="text-right text-sm text-gray-600">Provisional · not reconciled. Estimated from open invoices less unused credits, reversing later recorded activity.</p>
+          )}
         </div>
       </div>
 
