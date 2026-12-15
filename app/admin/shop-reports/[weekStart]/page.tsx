@@ -83,7 +83,23 @@ function pct(val: number, base: number) {
   return base > 0 ? (val / base) * 100 : 0
 }
 
+type Edit = {kind: 'daily'|'wage'|'purchase'; id: string; date: string; field: string; before: number; after: number}
 export default function WeeklyShopReport() {
+  const {weekStart} = useParams<{weekStart:string}>()
+  return <WeekEditor key={weekStart} />
+}
+function WeekEditor() {
+  const pending = useRef(new Map<string, Edit>())
+  const busy = useRef(false)
+  const [notice, setNotice] = useState('')
+  const [ready, setReady] = useState(false)
+  const blocked = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current=true; return () => {mounted.current=false; if(saveTimer.current) clearTimeout(saveTimer.current)} }, [])
+  function queue(e: Edit) {
+    const k = JSON.stringify([e.kind,e.id,e.date,e.field]); const old=pending.current.get(k)
+    pending.current.set(k,{...e,before:old?.before ?? e.before})
+  }
   const { weekStart: param } = useParams<{ weekStart: string }>()
   const router = useRouter()
 
@@ -122,6 +138,7 @@ export default function WeeklyShopReport() {
 
   const loadData = useCallback(async () => {
     const res = await fetch(`/api/admin/shop-reports/${param}`)
+    if (!res.ok) throw new Error('Load failed')
     const { shops: s, daily: d, wages: w, settings: st, purchases: p } = await res.json()
 
     setShops(s ?? [])
@@ -163,11 +180,12 @@ export default function WeeklyShopReport() {
       }
     })
     setPurchases(purchasesMap)
+    setReady(true)
 
     setIsDirty(false)
   }, [param])
 
-  useEffect(() => { loadData() }, [loadData])
+  useEffect(() => { loadData().catch(() => setNotice('Could not load the week. Refresh before editing.')) }, [loadData])
 
   function triggerAutoSave() {
     if (saveTimer.current) clearTimeout(saveTimer.current)
@@ -177,7 +195,7 @@ export default function WeeklyShopReport() {
   function updateCell(shopId: string, date: string, field: DailyKey, val: string) {
     const key   = `${shopId}_${date}`
     const value = parseFloat(val) || 0
-    const shop  = shops.find(s => s.id === shopId)
+    queue({kind:'daily', id:shopId,date,field,before:Number(daily[key][field]),after:value})
     setDaily(prev => {
       const updated: DailyRow = { ...prev[key], [field]: value }
       if (false) {
@@ -190,6 +208,7 @@ export default function WeeklyShopReport() {
   }
 
   function updateWage(shopId: string, val: string) {
+    queue({kind:'wage',id:shopId,date:param,field:'wages',before:wages[shopId] ?? 0,after:parseFloat(val)||0})
     setWages(prev => ({ ...prev, [shopId]: parseFloat(val) || 0 }))
     setIsDirty(true)
     triggerAutoSave()
@@ -198,6 +217,7 @@ export default function WeeklyShopReport() {
   type PurchaseDay = typeof DAYS[number]
 
   function updatePurchase(supplier: string, day: PurchaseDay, val: string) {
+    queue({kind:'purchase',id:supplier,date:param,field:day,before:purchases[supplier]?.[day] ?? 0,after:parseFloat(val)||0})
     setPurchases(prev => {
       const current = prev[supplier] ?? { mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0, sun: 0, amount: 0 }
       const updated = { ...current, [day]: parseFloat(val) || 0 }
@@ -209,28 +229,27 @@ export default function WeeklyShopReport() {
   }
 
   async function handleSave() {
-    setSaving(true)
-    const dailyRows = Object.values(daily)
-    const wageRows  = shops.map(s => ({
-      shop_id: s.id, week_start: param, wages: wages[s.id] ?? 0
-    }))
-       const purchaseRows = SUPPLIERS.map(sup => {
-      const p = purchases[sup] ?? { mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0, sun: 0, amount: 0 }
-      return {
-        week_start: param,
-        supplier: sup,
-        mon: p.mon, tue: p.tue, wed: p.wed, thu: p.thu, fri: p.fri, sat: p.sat, sun: p.sun,
-        amount: p.amount,
+    if (!ready || busy.current || blocked.current || !pending.current.size) return
+    busy.current=true; setSaving(true); setNotice('')
+    if(saveTimer.current) clearTimeout(saveTimer.current)
+    try {
+      while(mounted.current && pending.current.size) {
+        const [key, edit] = pending.current.entries().next().value as [string,Edit]
+        if(edit.before !== edit.after) {
+          const r=await fetch(`/api/admin/shop-reports/${param}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({edit})})
+          if(!r.ok) {
+            const label = `${shops.find(s=>s.id===edit.id)?.name ?? edit.id} · ${edit.date} · ${edit.field}`
+            if(r.status===409){blocked.current=true; throw new Error(`Conflict: ${label}. Your edit (${edit.after}) was not saved. Copy any unsaved edits, reload, and review the current figures.`)}
+            throw new Error(`Could not save ${label}. Check your connection and admin sign-in, then retry Save Week.`)
+          }
+        }
+        const latest=pending.current.get(key)
+        if(latest===edit) pending.current.delete(key)
+        else if(latest) pending.current.set(key,{...latest,before:edit.after})
       }
-    })
-    const res = await fetch(`/api/admin/shop-reports/${param}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dailyRows, wageRows, purchaseRows })
-    })
-    setSaving(false)
-    if (res.ok) { showToast('✅ Week saved'); setIsDirty(false) }
-    else showToast('❌ Save failed', false)
+      if(mounted.current){setIsDirty(false);showToast('✅ Edits saved')}
+    } catch(e) {setNotice(e instanceof Error ? e.message : 'Save failed. Your pending edits remain on screen.');setIsDirty(true)}
+    finally {busy.current=false;setSaving(false)}
   }
 
   async function handleSaveSettings(e: React.FormEvent<HTMLFormElement>) {
@@ -302,6 +321,7 @@ export default function WeeklyShopReport() {
         .print-show { display: none; }
       `}</style>
 
+      {notice && <div role="alert" className="p-3 mb-3 border bg-amber-50">{notice}</div>}
       {toast && (
         <div className={`fixed top-4 right-4 px-4 py-2 rounded shadow-lg z-50 text-white text-sm
           ${toast.ok ? 'bg-green-600' : 'bg-red-600'}`}>
@@ -321,16 +341,16 @@ export default function WeeklyShopReport() {
   <h1 className="text-2xl font-bold text-gray-900">Shop Reports</h1>
         <div className="flex items-center gap-2 ml-4">
           <button
-            onClick={() => router.push(`/admin/shop-reports/${formatWeekStart(prevWeek(weekStart))}`)}
+            disabled={isDirty || saving} onClick={() => router.push(`/admin/shop-reports/${formatWeekStart(prevWeek(weekStart))}`)}
             className="px-3 py-1.5 border rounded hover:bg-gray-50 text-sm">◀ Prev</button>
           <span className="font-semibold text-gray-700 px-1">{weekLabel}</span>
           <button
-            onClick={() => router.push(`/admin/shop-reports/${formatWeekStart(nextWeek(weekStart))}`)}
+            disabled={isDirty || saving} onClick={() => router.push(`/admin/shop-reports/${formatWeekStart(nextWeek(weekStart))}`)}
             className="px-3 py-1.5 border rounded hover:bg-gray-50 text-sm">Next ▶</button>
         </div>
         <div className="flex gap-2 ml-auto">
           <button
-            onClick={() => router.push(`/admin/temperature/${param}`)}
+            disabled={isDirty || saving} onClick={() => router.push(`/admin/temperature/${param}`)}
             className="px-3 py-1.5 border rounded hover:bg-gray-50 text-sm text-gray-600">
             🌡️ Temp Log
           </button>
@@ -447,6 +467,7 @@ export default function WeeklyShopReport() {
                                     type="number" min="0"
                                     step={key === 'customer_count' ? '1' : '0.01'}
                                     value={row[key] === 0 ? '' : row[key]}
+                                    disabled={!ready || blocked.current}
                                     onChange={e => updateCell(shop.id, row.report_date, key, e.target.value)}
                                    onBlur={handleSave}
                                     placeholder="0"
@@ -509,7 +530,8 @@ export default function WeeklyShopReport() {
                               <input
                                 type="number" min="0" step="0.01"
                                 value={shopWages === 0 ? '' : shopWages}
-                                onChange={e => updateWage(shop.id, e.target.value)}
+                                disabled={!ready || blocked.current}
+                                    onChange={e => updateWage(shop.id, e.target.value)}
                                onBlur={handleSave}
                                 placeholder="0.00"
                                 className="w-36 border rounded px-2 py-1 text-right text-sm
@@ -572,7 +594,8 @@ export default function WeeklyShopReport() {
                                                         <input
                                 type="number" min="0" step="0.01"
                                 value={p[day] === 0 ? '' : p[day]}
-                                onChange={e => updatePurchase(supplier, day, e.target.value)}
+                                disabled={!ready || blocked.current}
+                                    onChange={e => updatePurchase(supplier, day, e.target.value)}
                                onBlur={handleSave}
                                 placeholder="0.00"
                                 className="no-print w-full border rounded px-2 py-1.5 text-right text-sm
