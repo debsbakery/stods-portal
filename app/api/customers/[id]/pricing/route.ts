@@ -1,11 +1,16 @@
 // app/api/customers/[id]/pricing/route.ts
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { checkAdmin } from '@/lib/auth'
 
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+    if (!(await checkAdmin())) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  }
+
   const { id } = await context.params
 
   const supabase = createClient(
@@ -32,7 +37,7 @@ export async function GET(
     price:      row.contract_price ?? 0,
   }))
 
-  console.log('Contract pricing for customer', id, ':', pricing)
+  
 
   return NextResponse.json({ pricing })
 }

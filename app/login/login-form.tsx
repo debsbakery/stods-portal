@@ -1,6 +1,6 @@
-"use client"
+'use client';
 
-import { useState, FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 
@@ -11,69 +11,75 @@ export default function LoginForm() {
   const [isLoading, setIsLoading] = useState(false);
   const router = useRouter();
   const supabase = createClient();
-const handleForgotPassword = async () => {
-  if (!email) {
-    setError('Please enter your email address first')
-    return
-  }
-  setIsLoading(true)
-  const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${window.location.origin}/auth/callback?next=/portal/set-password`,
-  })
-  if (error) {
-    setError(error.message)
-  } else {
-    setError('')
-    alert(`Password reset email sent to ${email} — check your inbox!`)
-  }
-  setIsLoading(false)
-}
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+
+  const handleForgotPassword = async () => {
+    const address = email.trim();
+
+    if (!address) {
+      setError('Please enter your email address first');
+      return;
+    }
+
     setError('');
     setIsLoading(true);
 
     try {
-      // 🔐 Step 1: Sign in with email/password
-      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-        email,
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+        address,
+        {
+          redirectTo: `${window.location.origin}/auth/callback?next=/portal/set-password`,
+        }
+      );
+
+      if (resetError) {
+        setError(resetError.message);
+        return;
+      }
+
+      alert(`Check your inbox at ${address} for password reset instructions.`);
+    } catch {
+      setError('Could not request a password reset. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError('');
+    setIsLoading(true);
+
+    try {
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
         password,
       });
 
-      if (authError) {
-        setError(authError.message);
-        setIsLoading(false);
-        return;
+      if (signInError) {
+        throw new Error(signInError.message);
       }
 
-      // 🔍 Step 2: Get user metadata (role)
-      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      // The server checks the signed-in user against the staff email allowlist.
+      const response = await fetch('/api/auth/check-admin', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
 
-      if (userError || !user) {
-        setError('Failed to fetch user data');
-        setIsLoading(false);
-        return;
+      if (!response.ok) {
+        throw new Error('Could not check staff access. Please try again.');
       }
 
-      // 📊 Step 3: Check role and redirect accordingly
-      const userRole = user.user_metadata?.role;
+      const result = await response.json();
 
-      console.log('🔍 Login - User:', user.email);
-      console.log('🔍 Login - Role:', userRole);
-
-      if (userRole === 'admin') {
-        console.log('✅ Redirecting to /admin');
-        router.push('/admin');
-        router.refresh(); // Force route refresh
-      } else {
-        console.log('✅ Redirecting to /portal');
-        router.push('/portal');
-        router.refresh();
+      if (typeof result?.isAdmin !== 'boolean') {
+        throw new Error('Could not confirm your destination. Please try again.');
       }
 
-    } catch (err: any) {
-      console.error('❌ Login error:', err);
-      setError(err.message || 'An unexpected error occurred');
+      router.replace(result.isAdmin ? '/admin' : '/portal');
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Sign-in failed. Please try again.');
       setIsLoading(false);
     }
   };
@@ -81,23 +87,26 @@ const handleForgotPassword = async () => {
   return (
     <div className="bg-white shadow-md rounded-lg p-8">
       <form onSubmit={handleSubmit} className="space-y-6">
-        {/* Error Message */}
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">
+          <div
+            role="alert"
+            className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded"
+          >
             {error}
           </div>
         )}
-{/* Forgot Password */}
-<div className="text-center">
-  <button
-    type="button"
-    onClick={handleForgotPassword}
-    className="text-sm text-green-700 hover:underline"
-  >
-    Forgot password or first time logging in?
-  </button>
-</div>
-        {/* Email Field */}
+
+        <div className="text-center">
+          <button
+            type="button"
+            onClick={handleForgotPassword}
+            disabled={isLoading}
+            className="text-sm text-green-700 hover:underline disabled:opacity-50"
+          >
+            Forgot password or first time logging in?
+          </button>
+        </div>
+
         <div>
           <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-2">
             Email Address
@@ -105,16 +114,16 @@ const handleForgotPassword = async () => {
           <input
             id="email"
             type="email"
+            autoComplete="username"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(event) => setEmail(event.target.value)}
             required
-            className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-600 focus:border-transparent"
-            placeholder="you@company.com"
             disabled={isLoading}
+            placeholder="you@company.com"
+            className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-600 focus:border-transparent"
           />
         </div>
 
-        {/* Password Field */}
         <div>
           <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-2">
             Password
@@ -122,29 +131,28 @@ const handleForgotPassword = async () => {
           <input
             id="password"
             type="password"
+            autoComplete="current-password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(event) => setPassword(event.target.value)}
             required
-            className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-600 focus:border-transparent"
-            placeholder="••••••••"
             disabled={isLoading}
+            placeholder="••••••••"
+            className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-600 focus:border-transparent"
           />
         </div>
 
-        {/* Submit Button */}
         <button
           type="submit"
           disabled={isLoading}
-          className="w-full py-2 px-4 border border-transparent rounded-md shadow-sm text-white bg-green-700 hover:bg-green-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-600 disabled:opacity-50 disabled:cursor-not-allowed"
+          className="w-full py-3 px-4 border border-transparent rounded-md shadow-sm text-white font-medium focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-600 disabled:cursor-not-allowed"
           style={{ backgroundColor: isLoading ? '#9CA3AF' : '#006A4E' }}
         >
-          {isLoading ? 'Signing in...' : 'Sign In'}
+          {isLoading ? 'Please wait…' : 'Sign In'}
         </button>
       </form>
 
-      {/* Helper Text */}
       <p className="mt-4 text-center text-sm text-gray-600">
-        Don't have an account? Contact your administrator.
+        Don&apos;t have an account? Contact your administrator.
       </p>
     </div>
   );

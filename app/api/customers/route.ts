@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic'
 
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { checkAdmin } from '@/lib/auth'
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -12,7 +13,10 @@ const supabaseAdmin = createClient(
 // ── GET all customers ─────────────────────────────────────────────────────────
 export async function GET(request: NextRequest) {
   try {
-    const { data: customers, error } = await supabaseAdmin
+        if (!(await checkAdmin())) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+const { data: customers, error } = await supabaseAdmin
       .from('customers')
       .select('*')
       .order('business_name')
@@ -28,6 +32,10 @@ export async function GET(request: NextRequest) {
 // ── POST create new customer (admin) ─────────────────────────────────────────
 export async function POST(request: NextRequest) {
   try {
+        if (!(await checkAdmin())) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+
     const body = await request.json()
         const {
       business_name,

@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic'
 
 import { NextRequest, NextResponse } from 'next/server';
+import { checkAdmin } from '@/lib/auth';
 
 async function createServiceClient() {
   const { createClient } = await import('@supabase/supabase-js');
@@ -16,6 +17,10 @@ async function createServiceClient() {
 // POST - Bulk assign customers to routes
 export async function POST(request: NextRequest) {
   try {
+        if (!(await checkAdmin())) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     const supabase = await createServiceClient();
     const body = await request.json();
     const { assignments } = body; // Array of { customer_id, route_number, drop_sequence }
