@@ -8,6 +8,7 @@ import {
   parseWeekStart, getWeekDays, formatWeekStart,
   formatWeekLabel, prevWeek, nextWeek
 } from '@/lib/week-utils'
+import PracticeIOU from '../practice-iou'
 import PriceMarginCalculator from '../price-margin-calculator'
 
 interface Shop { id: string; name: string; sort_order: number }
@@ -420,6 +421,10 @@ function WeekEditor() {
                 daily[`${shop.id}_${format(d, 'yyyy-MM-dd')}`]
                 ?? emptyDaily(shop.id, format(d, 'yyyy-MM-dd'))
               )
+              const normalize = (name:string) => name.toLowerCase().replace(/[^a-z]/g,'')
+              const mapped:Record<string,string> = {kyliesvan:'kylie',kylievan:'kylie',lilysvan:'lily',lilyvan:'lily'}
+              const van = mapped[normalize(shop.name)]
+              const uniqueVan = van && shops.filter(s=>mapped[normalize(s.name)]===van).length===1
               const shopNetSales  = rows.map(netSales)
               const shopVariances = rows.map(variance)
               const totalVariance = shopVariances.reduce((a, b) => a + b, 0)
@@ -435,6 +440,7 @@ function WeekEditor() {
                       </span>
                     )}
                   </div>
+                  {uniqueVan && <PracticeIOU key={`${shop.id}-${param}`} van={van} dates={weekDays.map(d=>format(d,'yyyy-MM-dd'))} headers={dayHeaders}/>}
                   <table className="w-full text-sm min-w-[700px]">
                     <thead>
                       <tr className="bg-gray-50 border-b text-gray-600 text-xs">
